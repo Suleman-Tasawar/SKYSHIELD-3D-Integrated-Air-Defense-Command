@@ -8,6 +8,7 @@ export interface InputCallbacks {
   onLaunchSam: () => void;
   onManBattery: () => void;
   onToggleVehicle: () => void;
+  onRelocateBattery?: () => void;
   onOperatorInput: (
     forward: number,
     right: number,
@@ -72,6 +73,9 @@ export class InputHandler {
         break;
       case 'KeyF':
         this.callbacks.onToggleVehicle();
+        break;
+      case 'KeyG':
+        this.callbacks.onRelocateBattery?.();
         break;
       case 'KeyI':
         this.callbacks.onIdentifySelected();

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getTerrainHeight } from './sim/terrain';
 
 interface ParticleBurst {
   points: THREE.Points;
@@ -28,12 +29,22 @@ interface TracerBolt {
   maxLife: number;
 }
 
+interface FallingWreckage {
+  mesh: THREE.Group;
+  craterRing: THREE.Mesh | null;
+  velocity: THREE.Vector3;
+  angularVel: THREE.Vector3;
+  landed: boolean;
+  smokeAccum: number;
+}
+
 export class EffectsSystem {
   private scene: THREE.Scene;
   private bursts: ParticleBurst[] = [];
   private rings: ShockwaveRing[] = [];
   private fireballs: FireballFlash[] = [];
   private tracers: TracerBolt[] = [];
+  private wrecks: FallingWreckage[] = [];
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -142,6 +153,65 @@ export class EffectsSystem {
     const line = new THREE.Line(geo, mat);
     this.scene.add(line);
     this.tracers.push({ line, life: 0.11, maxLife: 0.11 });
+  }
+
+  createSniperTracer(from: THREE.Vector3, to: THREE.Vector3) {
+    const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.98,
+    });
+    const line = new THREE.Line(geo, mat);
+    this.scene.add(line);
+    this.tracers.push({ line, life: 0.24, maxLife: 0.24 });
+    this.spawnParticleBurst(from, 5, 0xfef08a, 1.4, 8, 0.25, 0);
+  }
+
+  createJetCannonTracer(from: THREE.Vector3, to: THREE.Vector3) {
+    const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xfb923c,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const line = new THREE.Line(geo, mat);
+    this.scene.add(line);
+    this.tracers.push({ line, life: 0.14, maxLife: 0.14 });
+  }
+
+  createFireworkBurst(position: THREE.Vector3, color: number) {
+    this.spawnParticleBurst(position, 65, color, 4.8, 62, 1.75, 14);
+    this.spawnParticleBurst(position, 28, 0xfef08a, 3.2, 34, 1.1, 10);
+  }
+
+  addFallingWreckage(mesh: THREE.Group, initialVelocity: THREE.Vector3) {
+    this.scene.add(mesh);
+    if (this.wrecks.length >= 24) {
+      const oldest = this.wrecks.shift();
+      if (oldest) {
+        this.scene.remove(oldest.mesh);
+        if (oldest.craterRing) this.scene.remove(oldest.craterRing);
+      }
+    }
+    this.wrecks.push({
+      mesh,
+      craterRing: null,
+      velocity: initialVelocity.clone().multiplyScalar(0.75).add(
+        new THREE.Vector3(
+          (Math.random() - 0.5) * 18,
+          6,
+          (Math.random() - 0.5) * 18
+        )
+      ),
+      angularVel: new THREE.Vector3(
+        (Math.random() - 0.5) * 3.4,
+        (Math.random() - 0.5) * 2.4,
+        (Math.random() - 0.5) * 4.5
+      ),
+      landed: false,
+      smokeAccum: 0,
+    });
   }
 
   private spawnParticleBurst(
@@ -256,6 +326,58 @@ export class EffectsSystem {
       }
       (t.line.material as THREE.LineBasicMaterial).opacity = t.life / t.maxLife;
     }
+
+    for (const w of this.wrecks) {
+      w.smokeAccum += dt;
+      if (!w.landed) {
+        w.velocity.y -= 26 * dt;
+        w.velocity.x *= 1 - dt * 0.25;
+        w.velocity.z *= 1 - dt * 0.25;
+        w.mesh.position.addScaledVector(w.velocity, dt);
+        w.mesh.rotation.x += w.angularVel.x * dt;
+        w.mesh.rotation.y += w.angularVel.y * dt;
+        w.mesh.rotation.z += w.angularVel.z * dt;
+
+        if (w.smokeAccum >= 0.045) {
+          w.smokeAccum = 0;
+          this.spawnParticleBurst(w.mesh.position, 2, 0x292524, 5.2, 5.0, 1.3, -3.5);
+          this.spawnParticleBurst(w.mesh.position, 1, 0xf97316, 3.6, 3.0, 0.45, -1.0);
+        }
+
+        const groundY = Math.max(0, getTerrainHeight(w.mesh.position.x, w.mesh.position.z));
+        if (w.mesh.position.y <= groundY + 1.1) {
+          w.landed = true;
+          w.mesh.position.y = groundY + 0.85;
+          w.mesh.rotation.x = (Math.random() - 0.5) * 0.45;
+          w.mesh.rotation.z = (Math.random() - 0.5) * 0.65;
+          this.createExplosion(w.mesh.position.clone(), 0.95);
+
+          const craterGeo = new THREE.RingGeometry(1.5, 9.5, 18);
+          craterGeo.rotateX(-Math.PI / 2);
+          const craterMat = new THREE.MeshBasicMaterial({
+            color: 0x1c1917,
+            transparent: true,
+            opacity: 0.72,
+            side: THREE.DoubleSide,
+          });
+          const crater = new THREE.Mesh(craterGeo, craterMat);
+          crater.position.set(w.mesh.position.x, groundY + 0.16, w.mesh.position.z);
+          this.scene.add(crater);
+          w.craterRing = crater;
+        }
+      } else if (w.smokeAccum >= 0.42) {
+        w.smokeAccum = 0;
+        this.spawnParticleBurst(
+          new THREE.Vector3(w.mesh.position.x, w.mesh.position.y + 1.2, w.mesh.position.z),
+          1,
+          0x3f3f46,
+          4.8,
+          2.2,
+          2.2,
+          -3.2
+        );
+      }
+    }
   }
 
   reset() {
@@ -279,10 +401,19 @@ export class EffectsSystem {
       t.line.geometry.dispose();
       (t.line.material as THREE.Material).dispose();
     }
+    for (const w of this.wrecks) {
+      this.scene.remove(w.mesh);
+      if (w.craterRing) {
+        this.scene.remove(w.craterRing);
+        w.craterRing.geometry.dispose();
+        (w.craterRing.material as THREE.Material).dispose();
+      }
+    }
     this.bursts = [];
     this.rings = [];
     this.fireballs = [];
     this.tracers = [];
+    this.wrecks = [];
   }
 
   dispose() {

@@ -7,8 +7,10 @@ import {
   vecLength,
 } from '../guidance';
 import {
+  BATTLEFRONT_FRIENDLY_RADIUS,
   CIWS_SITES,
   SAM_BATTERY_SITES,
+  SAM_RELOCATION_PADS,
   getRiverCenterX,
   getTerrainHeight,
 } from '../terrain';
@@ -61,9 +63,9 @@ describe('guidance math', () => {
 });
 
 describe('terrain heightfield', () => {
-  it('keeps city core and distant battery pads level and carves riverbed below 0', () => {
+  it('keeps expanded city core, relocation pads, and CIWS pads level and carves riverbed below 0', () => {
     expect(getTerrainHeight(0, 0)).toBe(0);
-    for (const site of [...SAM_BATTERY_SITES, ...CIWS_SITES]) {
+    for (const site of [...SAM_BATTERY_SITES, ...SAM_RELOCATION_PADS, ...CIWS_SITES]) {
       expect(getTerrainHeight(site.x, site.z)).toBe(0);
     }
     const rx = getRiverCenterX(0);
@@ -72,9 +74,9 @@ describe('terrain heightfield', () => {
 });
 
 describe('DefenseCommandSim', () => {
-  it('spawns distant threats, friendly garrisons, and 3 NPC site operators', () => {
+  it('spawns distant threats, evenly matched armies, CAP jets, rooftop snipers, and 3 NPC operators', () => {
     const sim = new DefenseCommandSim({ rng: makeSeededRng(42) });
-    sim.startMission();
+    sim.startMission('medium');
 
     for (let i = 0; i < 140; i++) {
       sim.step(0.05);
@@ -83,31 +85,33 @@ describe('DefenseCommandSim', () => {
     const threats = sim.getThreats();
     expect(threats.length).toBeGreaterThan(0);
     const dist = Math.hypot(threats[0].position.x, threats[0].position.z);
-    expect(dist).toBeGreaterThan(800);
+    expect(dist).toBeGreaterThan(1200);
 
     const snap = sim.getSnapshot();
-    expect(snap.groundBattle.friendlyCount).toBe(14);
+    expect(snap.groundBattle.friendlyCount).toBeGreaterThanOrEqual(10);
+    expect(snap.groundBattle.hostileCount).toBeGreaterThanOrEqual(10);
+    expect(snap.friendlyJetsCount).toBe(2);
+    expect(snap.snipersCount).toBe(6);
     expect(sim.getNpcOperators().length).toBe(3);
     expect(sim.getNpcOperators().every((n) => n.state === 'seated')).toBe(true);
   });
 
-  it('allows entering and driving Tactical Jeep to distant SAM-ALPHA and swapping seats with NPC', () => {
+  it('allows driving Tactical Jeep to SAM-ALPHA, swapping seats while NPC waits beside console, and resuming on exit', () => {
     const sim = new DefenseCommandSim({ rng: makeSeededRng(17) });
     sim.startMission();
 
-    // Enter vehicle near HQ
     const enterEv = sim.toggleVehicle();
     expect(enterEv?.type).toBe('vehicle_toggled');
     expect(sim.getOperatorState().inVehicle).toBe(true);
 
-    // Drive straight south down highway toward SAM-ALPHA (0, 510) and stop on pad
+    // Drive south down highway toward SAM-ALPHA (0, 1020)
     sim.setOperatorInput(1, 0, true, 0);
-    for (let i = 0; i < 160 && sim.getVehicleState().position.z < 495; i++) {
+    for (let i = 0; i < 250 && sim.getVehicleState().position.z < 995; i++) {
       sim.step(0.05);
     }
     sim.setOperatorInput(0, 0, false, 0);
 
-    expect(sim.getVehicleState().position.z).toBeGreaterThan(480);
+    expect(sim.getVehicleState().position.z).toBeGreaterThan(980);
     expect(sim.getOperatorState().nearestBatteryId).toBe('sam-alpha');
 
     // Swap seats with NPC at SAM-ALPHA
@@ -116,30 +120,71 @@ describe('DefenseCommandSim', () => {
     expect(sim.getOperatorState().mannedBatteryId).toBe('sam-alpha');
     expect(sim.getOperatorState().inVehicle).toBe(false);
 
-    // NPC that was at SAM-ALPHA is now walking to another site
-    const walkingNpc = sim.getNpcOperators().find((n) => n.state === 'walking');
-    expect(walkingNpc).toBeDefined();
-    expect(walkingNpc?.targetBatteryId).not.toBe('sam-alpha');
+    // Displaced NPC waits patiently at SAM-ALPHA until player finishes
+    const waitingNpc = sim.getNpcOperators().find((n) => n.assignedBatteryId === 'sam-alpha');
+    expect(waitingNpc?.state).toBe('waiting');
+
+    // Player stands up -> NPC immediately sits back down
+    sim.toggleManNearestBattery();
+    expect(sim.getOperatorState().mannedBatteryId).toBeNull();
+    expect(waitingNpc?.state).toBe('seated');
+  });
+
+  it('NPC SAM operators lock and launch interceptors autonomously against inbound threats', () => {
+    const sim = new DefenseCommandSim({ rng: makeSeededRng(101), difficulty: 'easy' });
+    sim.startMission();
+
+    let npcLaunched = false;
+    for (let i = 0; i < 500; i++) {
+      const evs = sim.step(0.05);
+      if (evs.some((e) => e.type === 'interceptor_launched' && e.interceptor.source === 'sam')) {
+        npcLaunched = true;
+        break;
+      }
+    }
+    expect(npcLaunched).toBe(true);
+  });
+
+  it('relocates a SAM battery to another tactical pad and deploys back online', () => {
+    const sim = new DefenseCommandSim({ rng: makeSeededRng(12) });
+    sim.startMission();
+
+    const startEv = sim.relocateBattery('sam-alpha', 'pad-echo');
+    expect(startEv?.type).toBe('battery_relocate_started');
+    expect(sim.getBatteries()[0].relocating).toBe(true);
+
+    let arrived = false;
+    for (let i = 0; i < 600; i++) {
+      if (sim.getSnapshot().phase === 'resupply') {
+        sim.startNextWave();
+      }
+      const evs = sim.step(0.05);
+      if (evs.some((e) => e.type === 'battery_relocate_arrived' && e.batteryId === 'sam-alpha')) {
+        arrived = true;
+        break;
+      }
+    }
+    expect(arrived).toBe(true);
+    expect(sim.getBatteries()[0].relocating).toBe(false);
+    expect(sim.getBatteries()[0].padId).toBe('pad-echo');
   });
 
   it('requires seated computer workflow: select -> IFF identify -> lock -> fire', () => {
-    const sim = new DefenseCommandSim({ rng: makeSeededRng(7) });
+    const sim = new DefenseCommandSim({ rng: makeSeededRng(7), difficulty: 'hard' });
     sim.startMission();
 
-    // Drive to SAM-ALPHA, stop on pad, and take seat
     sim.toggleVehicle();
     sim.setOperatorInput(1, 0, true, 0);
-    for (let i = 0; i < 160 && sim.getVehicleState().position.z < 495; i++) {
+    for (let i = 0; i < 250 && sim.getVehicleState().position.z < 995; i++) {
       sim.step(0.05);
     }
     sim.setOperatorInput(0, 0, false, 0);
     sim.toggleManNearestBattery();
 
-    // Wait for first threat to enter radar range
     let targetId: string | null = null;
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 300; i++) {
       sim.step(0.05);
-      const contacts = sim.getSnapshot().radarContacts;
+      const contacts = sim.getSnapshot().radarContacts.filter((c) => !c.isIdentified);
       if (contacts.length > 0) {
         targetId = contacts[0].id;
         break;
@@ -147,23 +192,20 @@ describe('DefenseCommandSim', () => {
     }
     expect(targetId).not.toBeNull();
 
-    // Initially unidentified
     sim.selectRadarContact(targetId);
     expect(sim.getSnapshot().selectedContact?.isIdentified).toBe(false);
     expect(sim.getSnapshot().selectedContact?.type).toBeNull();
 
-    // Identify via IFF
     sim.identifySelectedContact();
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 20; i++) {
       sim.step(0.05);
     }
     expect(sim.getSnapshot().selectedContact?.isIdentified).toBe(true);
     expect(sim.getSnapshot().selectedContact?.type).not.toBeNull();
 
-    // Lock and fire
     sim.lockSelectedContact();
     expect(sim.getLockState()).toBe('acquiring');
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 25; i++) {
       sim.step(0.05);
     }
     expect(sim.getLockState()).toBe('locked');
@@ -173,18 +215,40 @@ describe('DefenseCommandSim', () => {
     expect(sim.getSnapshot().missilesFired).toBe(1);
   });
 
-  it('spawns larger hostile soldier waves that engage friendly garrisons', () => {
+  it('keeps ground fighting away from city, activates snipers, and never damages city health from infantry', () => {
     const sim = new DefenseCommandSim({ rng: makeSeededRng(55) });
     sim.startMission();
 
     let groundCombatSeen = false;
+    let sniperFired = false;
     for (let i = 0; i < 650; i++) {
       const evs = sim.step(0.05);
       if (evs.some((e) => e.type === 'ground_shot')) {
         groundCombatSeen = true;
-        break;
+      }
+      if (evs.some((e) => e.type === 'sniper_fired')) {
+        sniperFired = true;
       }
     }
     expect(groundCombatSeen).toBe(true);
+    expect(sniperFired).toBe(true);
+
+    // Ground soldiers remain outside the expanded city perimeter
+    for (const u of sim.getGroundUnits()) {
+      const d = Math.hypot(u.position.x, u.position.z);
+      expect(d).toBeGreaterThanOrEqual(BATTLEFRONT_FRIENDLY_RADIUS - 45);
+    }
+  });
+
+  it('configures difficulty presets properly across easy, medium, and hard', () => {
+    const easySim = new DefenseCommandSim({ difficulty: 'easy' });
+    easySim.startMission();
+    expect(easySim.getSnapshot().maxWaves).toBe(5);
+    expect(easySim.getSnapshot().friendlyJetsCount).toBe(3);
+
+    const hardSim = new DefenseCommandSim({ difficulty: 'hard' });
+    hardSim.startMission();
+    expect(hardSim.getSnapshot().maxWaves).toBe(7);
+    expect(hardSim.getSnapshot().credits).toBe(200);
   });
 });

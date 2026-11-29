@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import {
+  CITY_DISTRICT_RADIUS,
   CITY_LANDMARKS,
-  SAM_BATTERY_SITES,
+  CIWS_SITES,
+  SAM_RELOCATION_PADS,
+  SNIPER_NEST_SITES,
   getRiverCenterX,
   getTerrainHeight,
   isInRiver,
@@ -137,7 +140,9 @@ export class EnvironmentBuilder {
     this.buildTerrain();
     this.buildRiver();
     this.buildHighwaysAndBridges();
+    this.buildSamRelocationPads();
     this.buildCity(cfg.windowGlowIntensity);
+    this.buildSniperTowers();
     this.buildHospitals();
     this.buildSchools();
     this.buildCommandHq();
@@ -207,21 +212,21 @@ export class EnvironmentBuilder {
       this.cloudMat.opacity = isOvercast ? 0.78 : 0.52;
     }
 
-    let fogNear = cfg.fogNear;
-    let fogFar = cfg.fogFar;
+    let fogNear = cfg.fogNear * 1.4;
+    let fogFar = cfg.fogFar * 1.65;
     const fogCol = new THREE.Color(cfg.fogColor);
 
     if (weather === 'fog') {
-      fogNear = 180;
-      fogFar = 1250;
+      fogNear = 320;
+      fogFar = 2200;
       fogCol.lerp(new THREE.Color(0xcbd5e1), 0.5);
     } else if (weather === 'rain') {
-      fogNear = 360;
-      fogFar = 2000;
+      fogNear = 540;
+      fogFar = 3200;
       fogCol.multiplyScalar(0.75);
     } else if (weather === 'storm') {
-      fogNear = 240;
-      fogFar = 1550;
+      fogNear = 380;
+      fogFar = 2600;
       fogCol.multiplyScalar(0.5);
     }
 
@@ -247,15 +252,15 @@ export class EnvironmentBuilder {
     this.root.add(this.ambientLight);
 
     this.sunLight = new THREE.DirectionalLight(cfg.sunColor, cfg.sunIntensity);
-    this.sunLight.position.copy(cfg.sunDirection).multiplyScalar(780);
+    this.sunLight.position.copy(cfg.sunDirection).multiplyScalar(1200);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 20;
-    this.sunLight.shadow.camera.far = 2100;
-    this.sunLight.shadow.camera.left = -520;
-    this.sunLight.shadow.camera.right = 520;
-    this.sunLight.shadow.camera.top = 520;
-    this.sunLight.shadow.camera.bottom = -520;
+    this.sunLight.shadow.camera.far = 3600;
+    this.sunLight.shadow.camera.left = -1150;
+    this.sunLight.shadow.camera.right = 1150;
+    this.sunLight.shadow.camera.top = 1150;
+    this.sunLight.shadow.camera.bottom = -1150;
     this.sunLight.shadow.bias = -0.0005;
     this.root.add(this.sunLight);
 
@@ -269,7 +274,7 @@ export class EnvironmentBuilder {
   }
 
   private buildSky(cfg: AtmosphereConfig) {
-    const skyGeo = new THREE.SphereGeometry(4800, 48, 32);
+    const skyGeo = new THREE.SphereGeometry(8500, 48, 32);
     this.skyMat = new THREE.ShaderMaterial({
       uniforms: {
         zenithColor: { value: new THREE.Color(cfg.zenithColor) },
@@ -322,8 +327,8 @@ export class EnvironmentBuilder {
   }
 
   private buildTerrain() {
-    const size = 5400;
-    const segments = 190;
+    const size = 10400;
+    const segments = 220;
     const geo = new THREE.PlaneGeometry(size, size, segments, segments);
     geo.rotateX(-Math.PI / 2);
 
@@ -347,7 +352,7 @@ export class EnvironmentBuilder {
       const dist = Math.hypot(x, z);
       if (y < -1.0) {
         temp.copy(cSand);
-      } else if (dist < 228 && !isInRiver(x, z)) {
+      } else if (dist < CITY_DISTRICT_RADIUS + 10 && !isInRiver(x, z)) {
         temp.copy(cUrban);
       } else if (y < 20) {
         temp.copy(cGrass).lerp(cForest, Math.min(1, y / 20));
@@ -377,7 +382,7 @@ export class EnvironmentBuilder {
   }
 
   private buildRiver() {
-    const waterGeo = new THREE.PlaneGeometry(360, 5400, 16, 110);
+    const waterGeo = new THREE.PlaneGeometry(420, 10400, 16, 140);
     waterGeo.rotateX(-Math.PI / 2);
 
     const pos = waterGeo.attributes.position;
@@ -410,67 +415,125 @@ export class EnvironmentBuilder {
     });
     const stripeMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
 
-    // Urban avenues
-    const ewRoad = new THREE.Mesh(new THREE.BoxGeometry(520, 0.2, 10), roadMat);
-    ewRoad.position.set(40, 0.09, 0);
+    // Expanded Urban Boulevards & Dual Ring Roads
+    const ewRoad = new THREE.Mesh(new THREE.BoxGeometry(1500, 0.22, 14), roadMat);
+    ewRoad.position.set(0, 0.09, 0);
     ewRoad.receiveShadow = true;
 
-    const nsRoad = new THREE.Mesh(new THREE.BoxGeometry(10, 0.2, 460), roadMat);
+    const nsRoad = new THREE.Mesh(new THREE.BoxGeometry(14, 0.22, 1500), roadMat);
     nsRoad.position.set(0, 0.09, 0);
     nsRoad.receiveShadow = true;
 
-    const ringGeo = new THREE.RingGeometry(155, 165, 64);
-    ringGeo.rotateX(-Math.PI / 2);
-    const ring = new THREE.Mesh(ringGeo, roadMat);
-    ring.position.y = 0.08;
-    ring.receiveShadow = true;
+    // Cross-grid avenues for the 10x city
+    for (const offset of [-320, 320]) {
+      const crossEW = new THREE.Mesh(new THREE.BoxGeometry(1280, 0.2, 9), roadMat);
+      crossEW.position.set(0, 0.08, offset);
+      crossEW.receiveShadow = true;
 
-    this.root.add(ewRoad, nsRoad, ring);
+      const crossNS = new THREE.Mesh(new THREE.BoxGeometry(9, 0.2, 1280), roadMat);
+      crossNS.position.set(offset, 0.08, 0);
+      crossNS.receiveShadow = true;
 
-    // Long paved highways leading out to all 3 distant SAM complexes
-    for (const site of SAM_BATTERY_SITES) {
-      const len = Math.hypot(site.x, site.z);
+      this.root.add(crossEW, crossNS);
+    }
+
+    const innerRingGeo = new THREE.RingGeometry(335, 349, 80);
+    innerRingGeo.rotateX(-Math.PI / 2);
+    const innerRing = new THREE.Mesh(innerRingGeo, roadMat);
+    innerRing.position.y = 0.08;
+    innerRing.receiveShadow = true;
+
+    const outerRingGeo = new THREE.RingGeometry(675, 691, 96);
+    outerRingGeo.rotateX(-Math.PI / 2);
+    const outerRing = new THREE.Mesh(outerRingGeo, roadMat);
+    outerRing.position.y = 0.08;
+    outerRing.receiveShadow = true;
+
+    this.root.add(ewRoad, nsRoad, innerRing, outerRing);
+
+    // Long paved highways leading out to all 6 SAM pads & relocation sites
+    for (const pad of SAM_RELOCATION_PADS) {
+      const len = Math.hypot(pad.x, pad.z);
       const highway = new THREE.Mesh(
-        new THREE.BoxGeometry(11, 0.24, len),
+        new THREE.BoxGeometry(12, 0.24, len),
         roadMat
       );
-      highway.position.set(site.x / 2, 0.1, site.z / 2);
-      highway.rotation.y = Math.atan2(site.x, site.z);
+      highway.position.set(pad.x / 2, 0.1, pad.z / 2);
+      highway.rotation.y = Math.atan2(pad.x, pad.z);
       highway.receiveShadow = true;
       this.root.add(highway);
 
-      // Dashed yellow center line along each highway
       const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(0.35, 0.28, len * 0.94),
+        new THREE.BoxGeometry(0.4, 0.28, len * 0.94),
         stripeMat
       );
-      stripe.position.set(site.x / 2, 0.11, site.z / 2);
+      stripe.position.set(pad.x / 2, 0.11, pad.z / 2);
       stripe.rotation.y = highway.rotation.y;
       this.root.add(stripe);
     }
 
-    // Highway bridge over the river for SAM-CHARLIE & East avenue
-    const riverX = getRiverCenterX(0);
-    const bridgeDeck = new THREE.Mesh(
-      new THREE.BoxGeometry(72, 1.6, 12),
-      new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.7 })
-    );
-    bridgeDeck.position.set(riverX, 0.9, 0);
-    bridgeDeck.castShadow = true;
-    bridgeDeck.receiveShadow = true;
-    this.root.add(bridgeDeck);
+    // Highway bridges over the eastern river
+    const bridgeMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.7 });
+    const bridgeSpecs: { z: number; rotY: number }[] = [
+      { z: 0, rotY: 0 },
+      { z: -435, rotY: Math.atan2(960, -540) - Math.PI / 2 },
+      { z: 255, rotY: Math.atan2(1060, 340) - Math.PI / 2 },
+    ];
+    for (const b of bridgeSpecs) {
+      const rx = getRiverCenterX(b.z);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(92, 1.8, 14), bridgeMat);
+      deck.position.set(rx, 1.0, b.z);
+      deck.rotation.y = b.rotY;
+      deck.castShadow = true;
+      deck.receiveShadow = true;
+      this.root.add(deck);
+    }
+  }
 
-    // Northeast highway bridge over river
-    const neZ = -145;
-    const neRiverX = getRiverCenterX(neZ);
-    const neBridge = new THREE.Mesh(
-      new THREE.BoxGeometry(74, 1.8, 12),
-      new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.7 })
-    );
-    neBridge.position.set(neRiverX, 1.0, neZ);
-    neBridge.rotation.y = Math.atan2(490, -260) - Math.PI / 2;
-    neBridge.castShadow = true;
-    this.root.add(neBridge);
+  private buildSamRelocationPads() {
+    const padMat = new THREE.MeshStandardMaterial({
+      color: 0x4b5563,
+      roughness: 0.9,
+      metalness: 0.08,
+    });
+    const hescoMat = new THREE.MeshStandardMaterial({
+      color: 0xa18863,
+      roughness: 0.95,
+      metalness: 0.05,
+    });
+    const markerMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+
+    const wallGeo = new THREE.BoxGeometry(10.5, 2.5, 1.6);
+    for (const site of SAM_RELOCATION_PADS) {
+      const y = Math.max(0, getTerrainHeight(site.x, site.z));
+      const padGroup = new THREE.Group();
+      padGroup.position.set(site.x, y, site.z);
+
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(23, 25, 0.8, 12), padMat);
+      pad.position.y = 0.4;
+      pad.receiveShadow = true;
+      padGroup.add(pad);
+
+      // Amber landing/parking ring on pad
+      const ringGeo = new THREE.RingGeometry(15.5, 16.4, 32);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ring = new THREE.Mesh(ringGeo, markerMat);
+      ring.position.y = 0.82;
+      padGroup.add(ring);
+
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.3;
+        if (Math.abs(a - 0.8) < 0.55) continue;
+        const wall = new THREE.Mesh(wallGeo, hescoMat);
+        wall.position.set(Math.cos(a) * 20.5, 1.6, Math.sin(a) * 20.5);
+        wall.rotation.y = -a + Math.PI / 2;
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+        padGroup.add(wall);
+      }
+
+      this.root.add(padGroup);
+    }
   }
 
   private createWindowTexture(): THREE.CanvasTexture {
@@ -552,74 +615,151 @@ export class EnvironmentBuilder {
     };
 
     const nearLandmarkOrRoad = (x: number, z: number) => {
-      if (Math.abs(x) < 15 || Math.abs(z) < 15 || isInRiver(x, z)) return true;
+      if (Math.abs(x) < 18 || Math.abs(z) < 18 || isInRiver(x, z)) return true;
+      if (Math.abs(Math.abs(x) - 320) < 12 || Math.abs(Math.abs(z) - 320) < 12) {
+        return true;
+      }
+      const r = Math.hypot(x, z);
+      if (Math.abs(r - 342) < 14 || Math.abs(r - 683) < 15) return true;
       for (const lm of CITY_LANDMARKS) {
-        if (Math.hypot(x - lm.x, z - lm.z) < 38) return true;
+        if (Math.hypot(x - lm.x, z - lm.z) < 42) return true;
+      }
+      for (const sn of SNIPER_NEST_SITES) {
+        if (Math.hypot(x - sn.x, z - sn.z) < 28) return true;
+      }
+      for (const cw of CIWS_SITES) {
+        if (Math.hypot(x - cw.x, z - cw.z) < 24) return true;
       }
       return false;
     };
 
-    // Downtown Skyscrapers
-    for (let i = 0; i < 48; i++) {
-      const angle = (i / 48) * Math.PI * 2 + rand() * 0.2;
-      const dist = 20 + rand() * 72;
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const dummy = new THREE.Object3D();
+
+    // 1. Massive Downtown Skyscraper Core (up to radius 315m)
+    const maxSkyscrapers = 230;
+    const skyInst = new THREE.InstancedMesh(unitBox, this.towerMat, maxSkyscrapers);
+    skyInst.castShadow = true;
+    skyInst.receiveShadow = true;
+    let skyCount = 0;
+
+    for (let i = 0; i < 290 && skyCount < maxSkyscrapers; i++) {
+      const angle = (i / 290) * Math.PI * 2 + rand() * 0.25;
+      const dist = 36 + rand() * 278;
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
       if (nearLandmarkOrRoad(x, z)) continue;
 
-      const width = 8 + rand() * 7;
-      const depth = 8 + rand() * 7;
-      const height = 30 + rand() * 62;
+      const width = 10 + rand() * 10;
+      const depth = 10 + rand() * 10;
+      const height = 38 + rand() * 98 * (1 - dist / 460);
 
-      const building = new THREE.Mesh(
-        new THREE.BoxGeometry(width, height, depth),
-        this.towerMat
-      );
-      building.position.set(x, height / 2, z);
-      building.castShadow = true;
-      building.receiveShadow = true;
-      this.root.add(building);
+      dummy.position.set(x, height / 2, z);
+      dummy.rotation.set(0, (Math.floor(rand() * 4) * Math.PI) / 2, 0);
+      dummy.scale.set(width, height, depth);
+      dummy.updateMatrix();
+      skyInst.setMatrixAt(skyCount++, dummy.matrix);
 
-      if (height > 54) {
-        const crownH = 8 + rand() * 11;
-        const crown = new THREE.Mesh(
-          new THREE.BoxGeometry(width * 0.65, crownH, depth * 0.65),
-          this.towerMat
-        );
-        crown.position.set(x, height + crownH / 2, z);
-        crown.castShadow = true;
-        this.root.add(crown);
+      // Tall signature towers get stepped crowns, spires & red aviation beacons
+      if (height > 88 && skyCount < maxSkyscrapers) {
+        const crownH = 10 + rand() * 12;
+        dummy.position.set(x, height + crownH / 2, z);
+        dummy.scale.set(width * 0.65, crownH, depth * 0.65);
+        dummy.updateMatrix();
+        skyInst.setMatrixAt(skyCount++, dummy.matrix);
 
         const spire = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.15, 0.4, 9, 6),
+          new THREE.CylinderGeometry(0.18, 0.45, 11, 6),
           roofMat
         );
-        spire.position.set(x, height + crownH + 4.5, z);
+        spire.position.set(x, height + crownH + 5.5, z);
         this.root.add(spire);
 
         const beacon = new THREE.Mesh(beaconGeo, beaconMat.clone());
-        beacon.position.set(x, height + crownH + 9.2, z);
+        beacon.position.set(x, height + crownH + 11.2, z);
         this.root.add(beacon);
         this.beacons.push(beacon);
       }
     }
+    skyInst.count = skyCount;
+    skyInst.instanceMatrix.needsUpdate = true;
+    this.root.add(skyInst);
 
-    // Expanded Residential & Commercial Blocks
-    for (let i = 0; i < 82; i++) {
+    // 2. Expanded Midtown Commercial & Residential Districts (radius 315m - 708m = 10x city area!)
+    const maxDistrictBlocks = 980;
+    const midInst = new THREE.InstancedMesh(unitBox, this.midMat, maxDistrictBlocks);
+    midInst.castShadow = true;
+    midInst.receiveShadow = true;
+    let midCount = 0;
+
+    for (let i = 0; i < 1400 && midCount < maxDistrictBlocks; i++) {
       const angle = rand() * Math.PI * 2;
-      const dist = 94 + rand() * 105;
+      const dist = 315 + Math.sqrt(rand()) * (CITY_DISTRICT_RADIUS - 320);
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
       if (nearLandmarkOrRoad(x, z)) continue;
 
-      const w = 7 + rand() * 7;
-      const d = 7 + rand() * 7;
-      const h = 9 + rand() * 16;
-      const block = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.midMat);
-      block.position.set(x, h / 2, z);
-      block.castShadow = true;
-      block.receiveShadow = true;
-      this.root.add(block);
+      const w = 9 + rand() * 11;
+      const d = 9 + rand() * 11;
+      const h = dist < 500 ? 16 + rand() * 34 : 8 + rand() * 18;
+      dummy.position.set(x, h / 2, z);
+      dummy.rotation.set(0, rand() * 0.25, 0);
+      dummy.scale.set(w, h, d);
+      dummy.updateMatrix();
+      midInst.setMatrixAt(midCount++, dummy.matrix);
+    }
+    midInst.count = midCount;
+    midInst.instanceMatrix.needsUpdate = true;
+    this.root.add(midInst);
+  }
+
+  private buildSniperTowers() {
+    const towerMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.65,
+      metalness: 0.35,
+    });
+    const parapetMat = new THREE.MeshStandardMaterial({
+      color: 0x78716c,
+      roughness: 0.9,
+    });
+
+    for (const site of SNIPER_NEST_SITES) {
+      const baseY = Math.max(0, getTerrainHeight(site.x, site.z));
+      const group = new THREE.Group();
+      group.position.set(site.x, baseY, site.z);
+
+      const building = new THREE.Mesh(
+        new THREE.BoxGeometry(13, site.towerHeight, 13),
+        this.towerMat ?? towerMat
+      );
+      building.position.y = site.towerHeight / 2;
+      building.castShadow = true;
+      building.receiveShadow = true;
+      group.add(building);
+
+      // Rooftop reinforced sniper parapet ledge
+      const roof = new THREE.Mesh(
+        new THREE.BoxGeometry(14, 0.8, 14),
+        towerMat
+      );
+      roof.position.y = site.towerHeight - 0.3;
+      group.add(roof);
+
+      const wallGeo = new THREE.BoxGeometry(13.6, 1.3, 0.7);
+      for (const zOff of [-6.4, 6.4]) {
+        const w = new THREE.Mesh(wallGeo, parapetMat);
+        w.position.set(0, site.towerHeight + 0.65, zOff);
+        group.add(w);
+      }
+      const sideGeo = new THREE.BoxGeometry(0.7, 1.3, 13.6);
+      for (const xOff of [-6.4, 6.4]) {
+        const w = new THREE.Mesh(sideGeo, parapetMat);
+        w.position.set(xOff, site.towerHeight + 0.65, 0);
+        group.add(w);
+      }
+
+      this.root.add(group);
     }
   }
 
@@ -821,17 +961,17 @@ export class EnvironmentBuilder {
       return seed / 4294967296;
     };
 
-    for (let attempt = 0; attempt < 4200 && placed < treeCount; attempt++) {
+    for (let attempt = 0; attempt < 5500 && placed < treeCount; attempt++) {
       const angle = rand() * Math.PI * 2;
-      const dist = 245 + rand() * 880;
+      const dist = 750 + rand() * 1650;
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
 
       if (isInRiver(x, z)) continue;
       // Avoid SAM pads
-      if (SAM_BATTERY_SITES.some((s) => Math.hypot(x - s.x, z - s.z) < 42)) continue;
+      if (SAM_RELOCATION_PADS.some((s) => Math.hypot(x - s.x, z - s.z) < 48)) continue;
       const y = getTerrainHeight(x, z);
-      if (y < 0.2 || y > 72) continue;
+      if (y < 0.2 || y > 82) continue;
 
       const scale = 0.75 + rand() * 0.85;
       dummy.position.set(x, y + 2.6 * scale, z);
@@ -890,9 +1030,9 @@ export class EnvironmentBuilder {
         cluster.add(puff);
       }
       cluster.position.set(
-        (rand() - 0.5) * 3800,
-        260 + rand() * 150,
-        (rand() - 0.5) * 3800
+        (rand() - 0.5) * 6200,
+        280 + rand() * 170,
+        (rand() - 0.5) * 6200
       );
       this.cloudsGroup.add(cluster);
     }
@@ -934,8 +1074,8 @@ export class EnvironmentBuilder {
       const windSpeed = this.weather === 'storm' ? 16 : 6;
       for (const cloud of this.cloudsGroup.children) {
         cloud.position.x += dt * windSpeed;
-        if (cloud.position.x > 1950) {
-          cloud.position.x = -1950;
+        if (cloud.position.x > 3150) {
+          cloud.position.x = -3150;
         }
       }
     }

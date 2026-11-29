@@ -10,7 +10,9 @@ import {
   Eye,
   Heart,
   Moon,
+  Navigation,
   Pause,
+  Plane,
   Play,
   Radar,
   Shield,
@@ -31,7 +33,7 @@ import {
   TimeOfDayPreset,
   WeatherPreset,
 } from '../game/sim/types';
-import { CITY_LANDMARKS } from '../game/sim/terrain';
+import { CITY_LANDMARKS, SNIPER_NEST_SITES } from '../game/sim/terrain';
 import { SamComputerScreen } from './SamComputerScreen';
 
 interface GameUIProps {
@@ -44,6 +46,7 @@ interface GameUIProps {
   onDropLock: () => void;
   onLaunchSam: () => void;
   onManBattery: () => void;
+  onRelocateBattery: (batteryId: string, padId?: string) => void;
   onToggleVehicle: () => void;
   onSetTimeOfDay: (t: TimeOfDayPreset) => void;
   onSetWeather: (w: WeatherPreset) => void;
@@ -79,6 +82,8 @@ const WEATHERS: { id: WeatherPreset; label: string; icon: React.ComponentType<{ 
   { id: 'storm', label: 'Storm', icon: CloudLightning },
 ];
 
+const MAP_WORLD_SCALE = 1280;
+
 export const GameUI: React.FC<GameUIProps> = ({
   ui,
   onPauseToggle,
@@ -89,6 +94,7 @@ export const GameUI: React.FC<GameUIProps> = ({
   onDropLock,
   onLaunchSam,
   onManBattery,
+  onRelocateBattery,
   onToggleVehicle,
   onSetTimeOfDay,
   onSetWeather,
@@ -108,7 +114,7 @@ export const GameUI: React.FC<GameUIProps> = ({
   const mannedBattery =
     snapshot.batteries.find((b) => b.isMannedByPlayer) ?? null;
 
-  // When seated at a SAM site in Operator view, show the full-screen SAM Computer Screen
+  // When seated at a SAM site in Operator view, show the hardware Fire-Control Console
   if (mannedBattery && currentView === 'operator') {
     return (
       <div className="absolute inset-0 pointer-events-none select-none">
@@ -121,6 +127,7 @@ export const GameUI: React.FC<GameUIProps> = ({
           onLockSelected={onLockSelected}
           onDropLock={onDropLock}
           onFireSam={onLaunchSam}
+          onRelocateBattery={onRelocateBattery}
           onExitConsole={onManBattery}
         />
 
@@ -152,17 +159,22 @@ export const GameUI: React.FC<GameUIProps> = ({
 
   return (
     <div className="absolute inset-0 pointer-events-none select-none">
-      {/* Top Left City & Army Status */}
+      {/* Top Left City & Combined Arms Status */}
       <div className="absolute top-4 left-4 pointer-events-auto space-y-2">
         <div className="bg-slate-950/85 rounded-lg p-3.5 border border-emerald-500/50 backdrop-blur-md shadow-lg">
-          <div className="grid grid-cols-2 gap-x-5 gap-y-2 text-emerald-300 font-mono text-xs">
+          <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 mb-1.5">
+            <span>DIFFICULTY: <strong className="text-amber-300">{snapshot.difficulty.toUpperCase()}</strong></span>
+            <span className="text-emerald-300 font-bold">WAVE {snapshot.wave}/{snapshot.maxWaves}</span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-5 gap-y-1.5 text-emerald-300 font-mono text-xs">
             <div className="flex items-center gap-2">
               <Trophy className="w-4 h-4 text-amber-400" />
               <span>SCORE: {snapshot.score.toLocaleString()}</span>
             </div>
             <div className="flex items-center gap-2">
-              <Target className="w-4 h-4 text-sky-400" />
-              <span>WAVE: {snapshot.wave}</span>
+              <Plane className="w-4 h-4 text-sky-400" />
+              <span>CAP JETS: {snapshot.friendlyJetsCount}</span>
             </div>
             <div className="flex items-center gap-2">
               <Zap className="w-4 h-4 text-amber-300" />
@@ -174,7 +186,7 @@ export const GameUI: React.FC<GameUIProps> = ({
             </div>
           </div>
 
-          <div className="mt-3 pt-2.5 border-t border-slate-800">
+          <div className="mt-2.5 pt-2 border-t border-slate-800">
             <div className="flex justify-between items-center text-[11px] font-mono mb-1">
               <span className="flex items-center gap-1.5 text-slate-300">
                 <Heart className="w-3.5 h-3.5 text-rose-400" />
@@ -191,32 +203,36 @@ export const GameUI: React.FC<GameUIProps> = ({
           </div>
         </div>
 
-        {/* Ground Army Status */}
-        <div className="bg-slate-950/85 rounded-lg p-2.5 border border-slate-700/80 backdrop-blur-md font-mono text-[11px] flex items-center justify-between gap-3">
-          <span className="flex items-center gap-1.5 text-slate-300">
-            <Users className="w-3.5 h-3.5 text-emerald-400" />
-            ARMY: {snapshot.groundBattle.friendlyCount} vs{' '}
-            <span className="text-rose-400">{snapshot.groundBattle.hostileCount}</span>
-          </span>
-          <span
-            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-              snapshot.groundBattle.status === 'CONTESTED'
-                ? 'bg-red-500/20 text-red-300'
-                : snapshot.groundBattle.status === 'ENGAGED'
+        {/* Outer Battlefront & Snipers Status */}
+        <div className="bg-slate-950/85 rounded-lg p-2.5 border border-slate-700/80 backdrop-blur-md font-mono text-[11px] space-y-1">
+          <div className="flex items-center justify-between gap-3">
+            <span className="flex items-center gap-1.5 text-slate-300">
+              <Users className="w-3.5 h-3.5 text-emerald-400" />
+              FRONT: {snapshot.groundBattle.friendlyCount} vs{' '}
+              <span className="text-rose-400">{snapshot.groundBattle.hostileCount}</span>
+            </span>
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                snapshot.groundBattle.status === 'CONTESTED'
                   ? 'bg-amber-500/20 text-amber-300'
                   : 'bg-emerald-500/20 text-emerald-300'
-            }`}
-          >
-            {snapshot.groundBattle.status}
-          </span>
+              }`}
+            >
+              {snapshot.groundBattle.status}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-[10px] text-slate-400">
+            <span>SNIPERS: {snapshot.snipersCount} ({snapshot.sniperKills} kills)</span>
+            <span>SAM AUTO: {snapshot.batteries.filter((b) => b.npcEngaging).length} ENGAGING</span>
+          </div>
         </div>
 
         {/* Early Warning Alert */}
         {snapshot.activeThreatsCount > 0 && (
-          <div className="bg-amber-950/85 border border-amber-500/60 rounded-lg p-2.5 font-mono text-[11px] text-amber-200 flex items-center gap-2 animate-pulse">
+          <div className="bg-amber-950/85 border border-amber-500/60 rounded-lg p-2 font-mono text-[11px] text-amber-200 flex items-center gap-2 animate-pulse">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
             <span>
-              {snapshot.activeThreatsCount} AIR THREAT{snapshot.activeThreatsCount > 1 ? 'S' : ''} INBOUND — DRIVE TO SAM SITE [E]
+              {snapshot.activeThreatsCount} AIR THREAT{snapshot.activeThreatsCount > 1 ? 'S' : ''} INBOUND
             </span>
           </div>
         )}
@@ -325,12 +341,24 @@ export const GameUI: React.FC<GameUIProps> = ({
         )}
 
         {snapshot.operator.nearestBatteryName && (
-          <button
-            onClick={onManBattery}
-            className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-5 py-2 rounded-full font-mono text-xs shadow-xl animate-bounce"
-          >
-            PRESS [E] TO SWAP SEAT & OPERATE SAM-{snapshot.operator.nearestBatteryName}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onManBattery}
+              className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-5 py-2 rounded-full font-mono text-xs shadow-xl animate-bounce"
+            >
+              PRESS [E] TO SWAP SEAT & OPERATE SAM-{snapshot.operator.nearestBatteryName}
+            </button>
+            <button
+              onClick={() =>
+                snapshot.operator.nearestBatteryId &&
+                onRelocateBattery(snapshot.operator.nearestBatteryId)
+              }
+              className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-2 rounded-full font-mono text-xs shadow-xl flex items-center gap-1"
+            >
+              <Navigation className="w-3.5 h-3.5" />
+              <span>RELOCATE [G]</span>
+            </button>
+          </div>
         )}
 
         {!snapshot.operator.nearestBatteryName &&
@@ -346,36 +374,61 @@ export const GameUI: React.FC<GameUIProps> = ({
           )}
       </div>
 
-      {/* Bottom Left: Expanded City & Highway Tactical Map */}
-      <div className="absolute bottom-4 left-4 pointer-events-auto flex items-end gap-3">
+      {/* Bottom Left: 10x City & SAM Relocation Tactical Map */}
+      <div className="absolute bottom-4 left-4 pointer-events-auto flex items-end gap-2.5">
         <div className="bg-slate-950/90 rounded-xl p-3 border border-sky-500/40 backdrop-blur-md shadow-xl">
           <div className="text-[10px] font-mono text-sky-300 mb-1.5 flex justify-between">
             <span>THEATER HIGHWAY MAP</span>
             <span>{snapshot.operator.inVehicle ? `${snapshot.vehicle.speedKmh} KM/H` : 'ON FOOT'}</span>
           </div>
           <div className="relative w-48 h-48 rounded-lg bg-slate-900 border border-slate-700 overflow-hidden">
-            {/* City Core circle */}
-            <div className="absolute top-1/2 left-1/2 w-16 h-16 border border-slate-500/40 bg-slate-800/40 rounded-full -translate-x-1/2 -translate-y-1/2" />
-            {/* Main Highways */}
-            <div className="absolute top-1/2 left-1/2 w-px h-24 bg-amber-400/30" />
+            {/* Expanded 10x City Urban Footprint Circle (~715m of 1280m) */}
             <div
-              className="absolute top-1/2 left-1/2 w-px h-24 bg-amber-400/30 origin-top"
-              style={{ transform: 'rotate(120deg)' }}
+              className="absolute top-1/2 left-1/2 border border-slate-500/50 bg-slate-800/50 rounded-full -translate-x-1/2 -translate-y-1/2"
+              style={{ width: '52%', height: '52%' }}
             />
+            {/* Outer Battlefront Ring (~920m) */}
             <div
-              className="absolute top-1/2 left-1/2 w-px h-24 bg-amber-400/30 origin-top"
-              style={{ transform: 'rotate(-118deg)' }}
+              className="absolute top-1/2 left-1/2 border border-dashed border-rose-500/35 rounded-full -translate-x-1/2 -translate-y-1/2"
+              style={{ width: '70%', height: '70%' }}
             />
+
+            {/* Prepared SAM Relocation Pads */}
+            {snapshot.relocationPads.map((p) => {
+              const lx = 50 + (p.x / MAP_WORLD_SCALE) * 45;
+              const ly = 50 + (p.z / MAP_WORLD_SCALE) * 45;
+              return (
+                <div
+                  key={p.id}
+                  title={p.name}
+                  className="absolute w-2 h-2 border border-amber-400/50 rounded-full -translate-x-1/2 -translate-y-1/2"
+                  style={{ left: `${lx}%`, top: `${ly}%` }}
+                />
+              );
+            })}
+
+            {/* Rooftop Sniper Nests */}
+            {SNIPER_NEST_SITES.map((s) => (
+              <div
+                key={s.id}
+                title={s.name}
+                className="absolute w-1.5 h-1.5 bg-emerald-400/75 rounded-full -translate-x-1/2 -translate-y-1/2"
+                style={{
+                  left: `${50 + (s.x / MAP_WORLD_SCALE) * 45}%`,
+                  top: `${50 + (s.z / MAP_WORLD_SCALE) * 45}%`,
+                }}
+              />
+            ))}
 
             {/* Hospitals (+) & Schools (S) */}
             {CITY_LANDMARKS.map((lm) => {
-              const lx = 50 + (lm.x / 650) * 44;
-              const ly = 50 + (lm.z / 650) * 44;
+              const lx = 50 + (lm.x / MAP_WORLD_SCALE) * 45;
+              const ly = 50 + (lm.z / MAP_WORLD_SCALE) * 45;
               return (
                 <div
                   key={lm.id}
                   title={lm.name}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 text-[8px] font-mono font-bold px-1 rounded ${
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 text-[7px] font-mono font-bold px-0.5 rounded ${
                     lm.kind === 'hospital'
                       ? 'bg-red-600/80 text-white'
                       : 'bg-amber-600/80 text-white'
@@ -387,27 +440,33 @@ export const GameUI: React.FC<GameUIProps> = ({
               );
             })}
 
-            {/* Distant SAM Sites */}
+            {/* SAM Batteries (clickable to relocate!) */}
             {snapshot.batteries.map((b) => {
-              const lx = 50 + (b.position.x / 650) * 44;
-              const ly = 50 + (b.position.z / 650) * 44;
+              const lx = 50 + (b.position.x / MAP_WORLD_SCALE) * 45;
+              const ly = 50 + (b.position.z / MAP_WORLD_SCALE) * 45;
               return (
-                <div
+                <button
                   key={b.id}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                  onClick={() => onRelocateBattery(b.id)}
+                  title={`Click to Relocate SAM-${b.name}`}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center hover:scale-125 transition-transform"
                   style={{ left: `${lx}%`, top: `${ly}%` }}
                 >
                   <div
                     className={`w-3 h-3 rounded-sm border ${
-                      b.readyTubes > 0
-                        ? 'bg-emerald-500 border-emerald-200'
-                        : 'bg-amber-500 border-amber-200'
+                      b.relocating
+                        ? 'bg-amber-400 border-white animate-pulse'
+                        : b.npcEngaging
+                          ? 'bg-red-500 border-amber-200'
+                          : b.readyTubes > 0
+                            ? 'bg-emerald-500 border-emerald-200'
+                            : 'bg-amber-500 border-amber-200'
                     }`}
                   />
                   <span className="text-[8px] font-mono text-emerald-300 whitespace-nowrap">
-                    {b.name[0]}({b.readyTubes})
+                    {b.name[0]}{b.relocating ? '→' : `(${b.readyTubes})`}
                   </span>
-                </div>
+                </button>
               );
             })}
 
@@ -416,8 +475,8 @@ export const GameUI: React.FC<GameUIProps> = ({
               className="absolute w-2.5 h-2.5 bg-amber-400 border border-slate-950 rounded-sm -translate-x-1/2 -translate-y-1/2"
               title="Tactical Jeep"
               style={{
-                left: `${50 + (snapshot.vehicle.position.x / 650) * 44}%`,
-                top: `${50 + (snapshot.vehicle.position.z / 650) * 44}%`,
+                left: `${50 + (snapshot.vehicle.position.x / MAP_WORLD_SCALE) * 45}%`,
+                top: `${50 + (snapshot.vehicle.position.z / MAP_WORLD_SCALE) * 45}%`,
               }}
             />
 
@@ -425,10 +484,13 @@ export const GameUI: React.FC<GameUIProps> = ({
             <div
               className="absolute w-3 h-3 bg-sky-400 border-2 border-white rounded-full -translate-x-1/2 -translate-y-1/2 shadow-[0_0_8px_#38bdf8]"
               style={{
-                left: `${50 + (snapshot.operator.position.x / 650) * 44}%`,
-                top: `${50 + (snapshot.operator.position.z / 650) * 44}%`,
+                left: `${50 + (snapshot.operator.position.x / MAP_WORLD_SCALE) * 45}%`,
+                top: `${50 + (snapshot.operator.position.z / MAP_WORLD_SCALE) * 45}%`,
               }}
             />
+          </div>
+          <div className="text-[9px] font-mono text-slate-400 mt-1 text-center">
+            CLICK SAM ICON ON MAP TO RELOCATE
           </div>
         </div>
 
@@ -449,14 +511,14 @@ export const GameUI: React.FC<GameUIProps> = ({
           {snapshot.operator.inVehicle ? (
             <>
               <div>• WASD + Shift: Drive / Boost Tactical Jeep</div>
-              <div>• Follow Yellow Highway Lines to Distant SAM Sites</div>
-              <div>• F: Exit Jeep · E (at SAM Site): Take Console</div>
+              <div>• Follow Yellow Highways to Distant SAM Pads</div>
+              <div>• F: Exit Jeep · E: Swap SAM Seat · G: Relocate SAM</div>
             </>
           ) : (
             <>
               <div>• WASD + Shift: Walk / Sprint · F: Enter/Exit Jeep</div>
-              <div>• Drive Highway to Distant SAM Sites (500m+ Out)</div>
-              <div>• E (at SAM Site): Swap Operator & Open Radar Computer</div>
+              <div>• E (at SAM Site): Swap Operator & Open Fire-Control</div>
+              <div>• G (or Click SAM on Map): Shoot-and-Scoot Relocate</div>
             </>
           )}
         </div>

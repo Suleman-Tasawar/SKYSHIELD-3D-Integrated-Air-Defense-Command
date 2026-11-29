@@ -4,9 +4,11 @@ import { GameUI } from './components/GameUI';
 import { LoadingScreen } from './components/LoadingScreen';
 import { StartScreen } from './components/StartScreen';
 import { GameOverScreen } from './components/GameOverScreen';
+import { VictoryScreen } from './components/VictoryScreen';
 import { WaveShopModal } from './components/WaveShopModal';
 import {
   CameraViewId,
+  DifficultyLevel,
   TimeOfDayPreset,
   UpgradeId,
   WeatherPreset,
@@ -79,8 +81,10 @@ function App() {
 
       {ready && ui && phase === 'idle' && (
         <StartScreen
+          difficulty={ui.snapshot.difficulty}
           timeOfDay={ui.timeOfDay}
           weather={ui.weather}
+          onSelectDifficulty={(d: DifficultyLevel) => managerRef.current?.setDifficulty(d)}
           onSelectTimeOfDay={(t: TimeOfDayPreset) => managerRef.current?.setTimeOfDay(t)}
           onSelectWeather={(w: WeatherPreset) => managerRef.current?.setWeather(w)}
           onStart={() => managerRef.current?.startMission()}
@@ -98,6 +102,9 @@ function App() {
           onDropLock={() => managerRef.current?.lockThreat(null)}
           onLaunchSam={() => managerRef.current?.launchSam()}
           onManBattery={() => managerRef.current?.manNearestBattery()}
+          onRelocateBattery={(batId, padId) =>
+            managerRef.current?.relocateBattery(batId, padId)
+          }
           onToggleVehicle={() => managerRef.current?.toggleVehicle()}
           onSetTimeOfDay={(t: TimeOfDayPreset) => managerRef.current?.setTimeOfDay(t)}
           onSetWeather={(w: WeatherPreset) => managerRef.current?.setWeather(w)}
@@ -113,6 +120,14 @@ function App() {
           canBuy={(id: UpgradeId) => managerRef.current?.canBuyUpgrade(id) ?? false}
           onBuy={(id: UpgradeId) => managerRef.current?.buyUpgrade(id)}
           onNextWave={() => managerRef.current?.startNextWave()}
+        />
+      )}
+
+      {ready && ui && phase === 'victory' && (
+        <VictoryScreen
+          stats={ui.snapshot}
+          onRestart={() => managerRef.current?.resetGame()}
+          onMainMenu={() => managerRef.current?.returnToMainMenu()}
         />
       )}
 

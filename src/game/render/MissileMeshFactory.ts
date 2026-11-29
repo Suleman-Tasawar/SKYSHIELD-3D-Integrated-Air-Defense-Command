@@ -16,6 +16,11 @@ export interface SamBatteryVisual {
     isManned: boolean,
     isNearest: boolean
   ) => void;
+  updateRelocationState: (
+    relocating: boolean,
+    wheelSpin: number,
+    headingYaw: number
+  ) => void;
 }
 
 /**
@@ -121,16 +126,6 @@ export class MissileMeshFactory {
   createSamBatteryMesh(): SamBatteryVisual {
     const root = new THREE.Group();
 
-    const padMat = new THREE.MeshStandardMaterial({
-      color: 0x4b5563,
-      roughness: 0.9,
-      metalness: 0.08,
-    });
-    const hescoMat = new THREE.MeshStandardMaterial({
-      color: 0xa18863,
-      roughness: 0.95,
-      metalness: 0.05,
-    });
     const oliveArmorMat = new THREE.MeshStandardMaterial({
       color: 0x3f4f26,
       roughness: 0.58,
@@ -151,25 +146,6 @@ export class MissileMeshFactory {
       roughness: 0.5,
       metalness: 0.42,
     });
-
-    // Reinforced octagonal gravel/concrete pad
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(20, 22, 0.8, 12), padMat);
-    pad.position.y = 0.4;
-    pad.receiveShadow = true;
-    root.add(pad);
-
-    // Hesco blast revetment wall segments around perimeter
-    const wallGeo = new THREE.BoxGeometry(9.5, 2.4, 1.5);
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + 0.3;
-      if (Math.abs(a - 0.8) < 0.5) continue; // Entry gap near console
-      const wall = new THREE.Mesh(wallGeo, hescoMat);
-      wall.position.set(Math.cos(a) * 18.2, 1.6, Math.sin(a) * 18.2);
-      wall.rotation.y = -a + Math.PI / 2;
-      wall.castShadow = true;
-      wall.receiveShadow = true;
-      root.add(wall);
-    }
 
     // 8x8 TEL Truck Base
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.9, 12.2), steelMat);
@@ -195,6 +171,7 @@ export class MissileMeshFactory {
     root.add(windshield);
 
     // 8 heavy wheels (4 axles)
+    const wheels: THREE.Mesh[] = [];
     const wheelGeo = new THREE.CylinderGeometry(0.95, 0.95, 0.72, 14);
     wheelGeo.rotateZ(Math.PI / 2);
     const axleZs = [4.2, 1.6, -1.6, -4.4];
@@ -204,10 +181,12 @@ export class MissileMeshFactory {
         wheel.position.set(side * 1.9, 1.3, az);
         wheel.castShadow = true;
         root.add(wheel);
+        wheels.push(wheel);
       }
     }
 
-    // 4 deployed hydraulic outrigger stabilizer legs
+    // 4 deployed hydraulic outrigger stabilizer legs (retract during shoot-and-scoot)
+    const outriggersGroup = new THREE.Group();
     const legGeo = new THREE.BoxGeometry(2.2, 0.35, 0.45);
     const footGeo = new THREE.CylinderGeometry(0.55, 0.65, 0.25, 8);
     for (const sz of [-3.5, 2.6]) {
@@ -215,13 +194,14 @@ export class MissileMeshFactory {
         const arm = new THREE.Mesh(legGeo, steelMat);
         arm.position.set(sx * 2.5, 1.45, sz);
         arm.rotation.z = -sx * 0.22;
-        root.add(arm);
+        outriggersGroup.add(arm);
 
         const foot = new THREE.Mesh(footGeo, steelMat);
         foot.position.set(sx * 3.55, 0.92, sz);
-        root.add(foot);
+        outriggersGroup.add(foot);
       }
     }
+    root.add(outriggersGroup);
 
     // Rotating Turntable Pedestal
     const yawGroup = new THREE.Group();
@@ -475,6 +455,18 @@ export class MissileMeshFactory {
       }
     };
 
+    const updateRelocationState = (
+      relocating: boolean,
+      wheelSpin: number,
+      headingYaw: number
+    ) => {
+      root.rotation.y = headingYaw;
+      outriggersGroup.visible = !relocating;
+      for (const w of wheels) {
+        w.rotation.x = wheelSpin;
+      }
+    };
+
     return {
       root,
       yawGroup,
@@ -485,6 +477,7 @@ export class MissileMeshFactory {
       consoleRing,
       updateTubes,
       updateLockBeam,
+      updateRelocationState,
     };
   }
 

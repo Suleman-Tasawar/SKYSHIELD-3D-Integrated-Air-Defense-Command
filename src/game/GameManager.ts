@@ -11,6 +11,7 @@ import { VehicleMeshFactory, VehicleRig } from './render/VehicleMeshFactory';
 import { DefenseCommandSim } from './sim/DefenseCommandSim';
 import {
   CameraViewId,
+  DifficultyLevel,
   HudSnapshot,
   SimEvent,
   TimeOfDayPreset,
@@ -38,6 +39,11 @@ interface InterceptorVisual {
   trailPositions: Float32Array;
 }
 
+interface SniperVisual {
+  rig: SoldierRig;
+  laserLine: THREE.Line;
+}
+
 const TRAIL_POINTS = 52;
 const TIME_CYCLE_ORDER: TimeOfDayPreset[] = [
   'morning',
@@ -45,6 +51,7 @@ const TIME_CYCLE_ORDER: TimeOfDayPreset[] = [
   'golden-hour',
   'night',
 ];
+const FIREWORK_COLORS = [0x38bdf8, 0xfbbf24, 0x34d399, 0xf472b6, 0xa78bfa];
 
 export class GameManager {
   private canvas: HTMLCanvasElement;
@@ -71,6 +78,9 @@ export class GameManager {
   private vehicleRig: VehicleRig;
   private npcOperatorRigs = new Map<string, SoldierRig>();
   private groundRigs = new Map<string, SoldierRig>();
+  private groundFlashTimers = new Map<string, number>();
+  private sniperVisuals = new Map<string, SniperVisual>();
+  private friendlyJetMeshes = new Map<string, THREE.Group>();
   private threatMeshes = new Map<string, THREE.Group>();
   private interceptorVisuals = new Map<string, InterceptorVisual>();
   private batteryVisuals = new Map<string, SamBatteryVisual>();
@@ -84,6 +94,7 @@ export class GameManager {
   private weather: WeatherPreset;
   private autoCycleTime = false;
   private cycleTimer = 0;
+  private victoryFireworkTimer = 0;
 
   private bannerText: string | null = null;
   private bannerTimer = 0;
@@ -142,6 +153,7 @@ export class GameManager {
       onLaunchSam: () => this.launchSam(),
       onManBattery: () => this.manNearestBattery(),
       onToggleVehicle: () => this.toggleVehicle(),
+      onRelocateBattery: () => this.relocateActiveBattery(),
       onOperatorInput: (fwd, rgt, sprint, yaw) =>
         this.sim.setOperatorInput(fwd, rgt, sprint, yaw),
       onCycleView: () => this.cycleView(),
@@ -196,6 +208,11 @@ export class GameManager {
     }
   }
 
+  setDifficulty(difficulty: DifficultyLevel) {
+    this.sim.setDifficulty(difficulty);
+    this.emitUiState();
+  }
+
   setTimeOfDay(preset: TimeOfDayPreset) {
     this.timeOfDay = preset;
     this.environment.setAtmosphere(this.timeOfDay, this.weather);
@@ -214,16 +231,18 @@ export class GameManager {
     this.emitUiState();
   }
 
-  startMission() {
+  startMission(difficulty?: DifficultyLevel) {
     this.clearDynamicVisuals();
-    const events = this.sim.startMission();
+    this.cameraSystem.setVictoryMode(false);
+    const events = this.sim.startMission(difficulty);
     this.handleSimEvents(events);
     this.inputHandler.enable();
     const op = this.sim.getOperatorState();
     this.cameraSystem.setMannedSitePosition(null);
     this.cameraSystem.setVehicleState(false, this.sim.getVehicleState().position, 0);
     this.cameraSystem.setOperatorPosition(op.position);
-    this.showBanner('ENTER JEEP [F] & DRIVE TO A SAM SITE [E] TO OPERATE RADAR', 4.5);
+    this.cameraSystem.switchView('operator');
+    this.showBanner('ENTER JEEP [F] & DRIVE DOWN HIGHWAY TO A SAM SITE [E]', 4.5);
     this.emitUiState();
   }
 
@@ -245,6 +264,7 @@ export class GameManager {
 
   returnToMainMenu() {
     this.clearDynamicVisuals();
+    this.cameraSystem.setVictoryMode(false);
     this.sim.reset();
     this.inputHandler.disable();
     this.cameraSystem.setMannedSitePosition(null);
@@ -259,7 +279,7 @@ export class GameManager {
     this.inputHandler.enable();
     this.cameraSystem.setMannedSitePosition(null);
     const snap = this.sim.getSnapshot();
-    this.showBanner(`WAVE ${snap.wave} INBOUND`, 3.0);
+    this.showBanner(`WAVE ${snap.wave} / ${snap.maxWaves} INBOUND`, 3.0);
     this.emitUiState();
   }
 
@@ -293,6 +313,22 @@ export class GameManager {
     if (ev) {
       this.handleSimEvents([ev]);
       this.emitUiState();
+    }
+  }
+
+  relocateBattery(batteryId: string, targetPadId?: string) {
+    const ev = this.sim.relocateBattery(batteryId, targetPadId);
+    if (ev) {
+      this.handleSimEvents([ev]);
+      this.emitUiState();
+    }
+  }
+
+  relocateActiveBattery() {
+    const op = this.sim.getOperatorState();
+    const targetId = op.mannedBatteryId ?? op.nearestBatteryId;
+    if (targetId) {
+      this.relocateBattery(targetId);
     }
   }
 
@@ -379,10 +415,27 @@ export class GameManager {
       const activeCam = this.cameraSystem.getCurrentCamera();
       this.environment.update(dt, this.elapsed, activeCam.position);
 
-      if (this.sim.getSnapshot().phase === 'playing') {
+      const phase = this.sim.getSnapshot().phase;
+      if (phase === 'playing') {
         this.inputHandler.updateContinuousInput();
         const events = this.sim.step(dt);
         this.handleSimEvents(events);
+      } else if (phase === 'victory') {
+        this.sim.step(dt);
+        this.victoryFireworkTimer -= dt;
+        if (this.victoryFireworkTimer <= 0) {
+          this.victoryFireworkTimer = 0.55;
+          const fx = (Math.random() - 0.5) * 440;
+          const fz = (Math.random() - 0.5) * 440;
+          const fy = 155 + Math.random() * 145;
+          const color =
+            FIREWORK_COLORS[Math.floor(Math.random() * FIREWORK_COLORS.length)];
+          this.effectsSystem.createFireworkBurst(
+            new THREE.Vector3(fx, fy, fz),
+            color
+          );
+          this.audioSystem.playFlarePop();
+        }
       }
 
       this.syncVisuals(dt);
@@ -416,6 +469,62 @@ export class GameManager {
           this.threatMeshes.set(ev.threat.id, mesh);
           break;
         }
+        case 'friendly_jet_spawned': {
+          const mesh = this.aircraftFactory.createFriendlyJetInstance();
+          mesh.rotation.order = 'YXZ';
+          mesh.position.set(
+            ev.jet.position.x,
+            ev.jet.position.y,
+            ev.jet.position.z
+          );
+          this.scene.add(mesh);
+          this.friendlyJetMeshes.set(ev.jet.id, mesh);
+          break;
+        }
+        case 'jet_cannon_fired': {
+          this.effectsSystem.createJetCannonTracer(
+            new THREE.Vector3(ev.from.x, ev.from.y, ev.from.z),
+            new THREE.Vector3(ev.to.x, ev.to.y, ev.to.z)
+          );
+          this.audioSystem.playCiwsBurst();
+          break;
+        }
+        case 'sniper_spawned': {
+          const rig = this.groundFactory.createSoldier('sniper');
+          rig.root.position.set(
+            ev.sniper.position.x,
+            ev.sniper.position.y,
+            ev.sniper.position.z
+          );
+          this.scene.add(rig.root);
+
+          const laserGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(),
+            new THREE.Vector3(),
+          ]);
+          const laserMat = new THREE.LineBasicMaterial({
+            color: 0x10b981,
+            transparent: true,
+            opacity: 0.35,
+          });
+          const laserLine = new THREE.Line(laserGeo, laserMat);
+          laserLine.visible = false;
+          this.scene.add(laserLine);
+          this.sniperVisuals.set(ev.sniper.id, { rig, laserLine });
+          break;
+        }
+        case 'sniper_fired': {
+          this.effectsSystem.createSniperTracer(
+            new THREE.Vector3(ev.from.x, ev.from.y, ev.from.z),
+            new THREE.Vector3(ev.to.x, ev.to.y, ev.to.z)
+          );
+          this.audioSystem.playSniperShot();
+          const sv = this.sniperVisuals.get(ev.sniperId);
+          if (sv) {
+            this.groundFlashTimers.set(ev.sniperId, 0.12);
+          }
+          break;
+        }
         case 'threat_identified': {
           this.audioSystem.playRadarLock();
           break;
@@ -427,7 +536,7 @@ export class GameManager {
             ev.position.z
           );
           this.effectsSystem.createHitSpark(pos);
-          if (ev.source === 'interceptor') {
+          if (ev.source === 'interceptor' || ev.source === 'friendly_jet') {
             this.audioSystem.playExplosion(0.6);
           }
           break;
@@ -442,6 +551,18 @@ export class GameManager {
           this.effectsSystem.createExplosion(pos, scale);
           this.audioSystem.playExplosion(scale);
           this.cameraSystem.triggerShake(ev.threatType === 'bomber' ? 1.4 : 0.7);
+
+          // Spawn burning falling aircraft wreckage that crashes onto the ground
+          const liveMesh = this.threatMeshes.get(ev.threatId);
+          if (liveMesh) {
+            const wreckMesh = this.aircraftFactory.createScorchedWreckage(liveMesh);
+            wreckMesh.position.copy(liveMesh.position);
+            wreckMesh.rotation.copy(liveMesh.rotation);
+            this.effectsSystem.addFallingWreckage(
+              wreckMesh,
+              new THREE.Vector3(ev.velocity.x, ev.velocity.y, ev.velocity.z)
+            );
+          }
           this.removeThreatMesh(ev.threatId);
           break;
         }
@@ -480,7 +601,7 @@ export class GameManager {
             new THREE.BufferAttribute(trailPositions, 3)
           );
           const trailMat = new THREE.PointsMaterial({
-            color: 0xfdba74,
+            color: ev.interceptor.source === 'friendly_jet' ? 0x7dd3fc : 0xfdba74,
             size: 3.6,
             transparent: true,
             opacity: 0.85,
@@ -520,13 +641,23 @@ export class GameManager {
             this.cameraSystem.setMannedSitePosition(bat ? bat.position : null);
             this.cameraSystem.switchView('operator');
             this.showBanner(
-              `SAM-${bat?.name ?? ev.batteryId} COMPUTER ONLINE — OPERATOR RELOCATING`,
+              `SAM-${bat?.name ?? ev.batteryId} COMPUTER ONLINE — OPERATOR STANDING BY`,
               2.6
             );
           } else {
             this.cameraSystem.setMannedSitePosition(null);
-            this.showBanner('EXITED SAM COMPUTER', 1.6);
+            this.showBanner('EXITED SAM COMPUTER — OPERATOR RESUMED DUTY', 1.8);
           }
+          break;
+        }
+        case 'battery_relocate_started': {
+          this.audioSystem.playRadarLock();
+          this.showBanner(`SAM RELOCATING TO ${ev.padName}`, 2.8);
+          break;
+        }
+        case 'battery_relocate_arrived': {
+          this.audioSystem.playSolidLock();
+          this.showBanner(`SAM DEPLOYED AT ${ev.padName} — RADAR ONLINE`, 2.6);
           break;
         }
         case 'flare_deployed': {
@@ -576,23 +707,37 @@ export class GameManager {
             new THREE.Vector3(ev.to.x, ev.to.y, ev.to.z),
             ev.faction
           );
+          this.groundFlashTimers.set(ev.unitId, 0.1);
           break;
         }
         case 'ground_unit_killed': {
+          this.effectsSystem.createHitSpark(
+            new THREE.Vector3(ev.position.x, ev.position.y + 1.2, ev.position.z)
+          );
+          break;
+        }
+        case 'ground_unit_removed': {
           const rig = this.groundRigs.get(ev.unitId);
           if (rig) {
             this.scene.remove(rig.root);
             this.groundRigs.delete(ev.unitId);
           }
-          this.effectsSystem.createHitSpark(
-            new THREE.Vector3(ev.position.x, ev.position.y + 1.2, ev.position.z)
-          );
           break;
         }
         case 'wave_cleared': {
           this.audioSystem.playWaveCleared();
           this.inputHandler.disable();
           this.cameraSystem.setMannedSitePosition(null);
+          this.emitUiState();
+          break;
+        }
+        case 'victory': {
+          this.audioSystem.playVictoryFanfare();
+          this.inputHandler.disable();
+          this.cameraSystem.setMannedSitePosition(null);
+          this.cameraSystem.setVictoryMode(true);
+          this.victoryFireworkTimer = 0.1;
+          this.showBanner('AIRSPACE SECURED — VICTORY FLYOVER!', 5.0);
           this.emitUiState();
           break;
         }
@@ -654,18 +799,89 @@ export class GameManager {
     // NPC SAM Site Operators
     this.syncNpcOperators();
 
-    // Friendly & Hostile ground soldiers
+    // Friendly & Hostile ground soldiers with animated muzzle flash, recoil, crouch & death collapse
     for (const unit of this.sim.getGroundUnits()) {
       const rig = this.groundRigs.get(unit.id);
       if (!rig) continue;
+      const flash = Math.max(0, (this.groundFlashTimers.get(unit.id) ?? 0) - dt);
+      if (flash > 0) this.groundFlashTimers.set(unit.id, flash);
+      else this.groundFlashTimers.delete(unit.id);
+
       rig.root.position.set(unit.position.x, unit.position.y, unit.position.z);
       rig.root.rotation.y = unit.yaw;
       this.groundFactory.animateSoldier(
         rig,
         unit.isMoving,
         unit.walkPhase,
-        unit.targetUnitId !== null
+        unit.targetUnitId !== null,
+        {
+          stance: unit.stance,
+          recoilTimer: unit.recoilTimer,
+          muzzleFlashTimer: flash,
+          deathTimer: unit.deathTimer,
+        }
       );
+    }
+
+    // Rooftop Snipers + Laser Designator Sight
+    for (const sniper of this.sim.getSnipers()) {
+      const sv = this.sniperVisuals.get(sniper.id);
+      if (!sv) continue;
+      const flash = Math.max(0, (this.groundFlashTimers.get(sniper.id) ?? 0) - dt);
+      if (flash > 0) this.groundFlashTimers.set(sniper.id, flash);
+      else this.groundFlashTimers.delete(sniper.id);
+
+      sv.rig.root.position.set(sniper.position.x, sniper.position.y, sniper.position.z);
+      sv.rig.root.rotation.y = sniper.yaw;
+      this.groundFactory.animateSoldier(sv.rig, false, 0, sniper.targetId !== null, {
+        stance: 'crouching',
+        recoilTimer: sniper.recoilTimer,
+        muzzleFlashTimer: flash,
+      });
+
+      if (sniper.aimPoint) {
+        sv.laserLine.visible = true;
+        const pts = sv.laserLine.geometry.attributes.position.array as Float32Array;
+        pts[0] = sniper.position.x + Math.sin(sniper.yaw) * 1.4;
+        pts[1] = sniper.position.y + 1.4;
+        pts[2] = sniper.position.z + Math.cos(sniper.yaw) * 1.4;
+        pts[3] = sniper.aimPoint.x;
+        pts[4] = sniper.aimPoint.y;
+        pts[5] = sniper.aimPoint.z;
+        sv.laserLine.geometry.attributes.position.needsUpdate = true;
+      } else {
+        sv.laserLine.visible = false;
+      }
+    }
+
+    // Friendly CAP Fighter Jets
+    const isVictory = this.sim.getSnapshot().phase === 'victory';
+    for (let idx = 0; idx < this.sim.getFriendlyJets().length; idx++) {
+      const jet = this.sim.getFriendlyJets()[idx];
+      const mesh = this.friendlyJetMeshes.get(jet.id);
+      if (!mesh) continue;
+      mesh.position.set(jet.position.x, jet.position.y, jet.position.z);
+      mesh.rotation.y = jet.yawAngle;
+      mesh.rotation.x = -jet.pitchAngle;
+      mesh.rotation.z = jet.bankAngle;
+
+      mesh.traverse((child) => {
+        if (child.userData.isAfterburner) {
+          child.scale.z = 0.85 + Math.sin(this.elapsed * 38) * 0.25;
+        }
+      });
+
+      if (isVictory || Math.random() < 0.32) {
+        const tailOffset = new THREE.Vector3(0, 0, -6.5).applyEuler(mesh.rotation);
+        const smokeColor = isVictory
+          ? [0x38bdf8, 0xf8fafc, 0x34d399][idx % 3]
+          : 0xe2e8f0;
+        this.effectsSystem.createExhaustPuff(
+          mesh.position.clone().add(tailOffset),
+          smokeColor,
+          isVictory ? 3.8 : 1.8
+        );
+      }
     }
 
     // Airborne Threats
@@ -734,7 +950,7 @@ export class GameManager {
     }
     this.cameraSystem.setActiveMissile(latestMissileMesh);
 
-    // Realistic SAM Complexes & Fire-Control Radar Tracking Beams
+    // Realistic SAM Complexes, Relocation Movement & Fire-Control Radar Tracking Beams
     const snap = this.sim.getSnapshot();
     const targetWorldPos = snap.lockedThreat
       ? new THREE.Vector3(
@@ -747,20 +963,40 @@ export class GameManager {
     for (const battery of this.sim.getBatteries()) {
       const vis = this.batteryVisuals.get(battery.id);
       if (!vis) continue;
-      vis.yawGroup.rotation.y = battery.turretYaw;
+      vis.root.position.set(
+        battery.position.x,
+        battery.position.y - 4.5,
+        battery.position.z
+      );
+      vis.updateRelocationState(
+        battery.relocating,
+        battery.relocateWheelSpin,
+        battery.headingYaw
+      );
+      vis.yawGroup.rotation.y = battery.turretYaw - battery.headingYaw;
       vis.pitchGroup.rotation.x = -battery.turretPitch;
-      vis.radarYawGroup.rotation.y = battery.radarYaw;
+      vis.radarYawGroup.rotation.y = battery.radarYaw - battery.headingYaw;
       vis.radarPitchGroup.rotation.x = -battery.radarPitch;
       vis.updateTubes(battery.tubes);
 
       const isTracking =
-        snap.lockBatteryId === battery.id && snap.lockState !== 'none';
+        !battery.relocating &&
+        snap.lockBatteryId === battery.id &&
+        snap.lockState !== 'none';
       vis.updateLockBeam(
         isTracking ? snap.lockState : 'none',
         isTracking ? targetWorldPos : null,
         op.mannedBatteryId === battery.id,
         op.nearestBatteryId === battery.id
       );
+
+      if (battery.relocating && Math.random() < 0.35) {
+        this.effectsSystem.createExhaustPuff(
+          new THREE.Vector3(battery.position.x, battery.position.y - 3.5, battery.position.z),
+          0x9ca3af,
+          2.6
+        );
+      }
     }
 
     // CIWS turrets
@@ -805,10 +1041,22 @@ export class GameManager {
     for (const id of Array.from(this.interceptorVisuals.keys())) {
       this.removeInterceptorVisual(id);
     }
+    for (const mesh of this.friendlyJetMeshes.values()) {
+      this.scene.remove(mesh);
+    }
+    this.friendlyJetMeshes.clear();
+    for (const sv of this.sniperVisuals.values()) {
+      this.scene.remove(sv.rig.root);
+      this.scene.remove(sv.laserLine);
+      sv.laserLine.geometry.dispose();
+      (sv.laserLine.material as THREE.Material).dispose();
+    }
+    this.sniperVisuals.clear();
     for (const rig of this.groundRigs.values()) {
       this.scene.remove(rig.root);
     }
     this.groundRigs.clear();
+    this.groundFlashTimers.clear();
     this.effectsSystem.reset();
   }
 
@@ -845,6 +1093,7 @@ export class GameManager {
     this.environment.dispose();
     this.aircraftFactory.dispose();
     this.missileFactory.dispose();
+    this.groundFactory.dispose();
     this.effectsSystem.dispose();
     this.audioSystem.dispose();
     this.inputHandler.dispose();

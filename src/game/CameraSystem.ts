@@ -14,7 +14,8 @@ export class CameraSystem {
   private lastOperatorPos = new THREE.Vector3(0, 0, 54);
   private mannedSitePos: THREE.Vector3 | null = null;
   private inVehicle = false;
-  private vehiclePos = new THREE.Vector3(11, 0, 58);
+  private victoryMode = false;
+  private vehiclePos = new THREE.Vector3(11, 0, 72);
   private vehicleYaw = 0;
 
   private shakeTimer = 0;
@@ -33,35 +34,35 @@ export class CameraSystem {
   private setupCameras() {
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
 
-    const operator = new THREE.PerspectiveCamera(64, aspect, 0.5, 6500);
-    operator.position.set(0, 10, 72);
-    operator.lookAt(0, 4.5, 54);
+    const operator = new THREE.PerspectiveCamera(64, aspect, 0.5, 11000);
+    operator.position.set(0, 10, 86);
+    operator.lookAt(0, 4.5, 68);
     this.cameras.set('operator', operator);
 
-    const observation = new THREE.PerspectiveCamera(62, aspect, 0.5, 6500);
-    observation.position.set(0, 140, 340);
-    observation.lookAt(0, 22, 0);
+    const observation = new THREE.PerspectiveCamera(62, aspect, 0.5, 11000);
+    observation.position.set(0, 290, 820);
+    observation.lookAt(0, 35, 0);
     this.cameras.set('observation', observation);
 
     const ciwsPos = CIWS_SITES[0];
-    const turret = new THREE.PerspectiveCamera(58, aspect, 0.5, 5500);
+    const turret = new THREE.PerspectiveCamera(58, aspect, 0.5, 9500);
     turret.position.set(ciwsPos.x, 14, ciwsPos.z);
-    turret.lookAt(0, 55, -220);
+    turret.lookAt(0, 65, -420);
     this.cameras.set('turret', turret);
 
-    const control = new THREE.PerspectiveCamera(56, aspect, 1, 7000);
-    control.position.set(0, 880, 240);
+    const control = new THREE.PerspectiveCamera(56, aspect, 1, 12000);
+    control.position.set(0, 1650, 480);
     control.lookAt(0, 0, 0);
     this.cameras.set('control', control);
 
-    const missile = new THREE.PerspectiveCamera(76, aspect, 0.5, 6500);
-    missile.position.set(0, 65, 160);
+    const missile = new THREE.PerspectiveCamera(76, aspect, 0.5, 11000);
+    missile.position.set(0, 85, 220);
     missile.lookAt(0, 45, 0);
     this.cameras.set('missile', missile);
 
-    const tactical = new THREE.PerspectiveCamera(50, aspect, 1, 7000);
-    tactical.position.set(-480, 310, 500);
-    tactical.lookAt(0, 25, 0);
+    const tactical = new THREE.PerspectiveCamera(50, aspect, 1, 12000);
+    tactical.position.set(-920, 560, 960);
+    tactical.lookAt(0, 35, 0);
     this.cameras.set('tactical', tactical);
   }
 
@@ -111,9 +112,9 @@ export class CameraSystem {
       this.controls.enabled = true;
       this.controls.enablePan = false;
       this.controls.enableZoom = true;
-      this.controls.target.set(0, 22, 0);
-      this.controls.minDistance = 65;
-      this.controls.maxDistance = 950;
+      this.controls.target.set(0, 32, 0);
+      this.controls.minDistance = 120;
+      this.controls.maxDistance = 1850;
       this.controls.minPolarAngle = 0.12;
       this.controls.maxPolarAngle = Math.PI * 0.47;
     } else if (view === 'turret') {
@@ -133,17 +134,17 @@ export class CameraSystem {
       this.controls.enablePan = true;
       this.controls.enableZoom = true;
       this.controls.target.set(0, 0, 0);
-      this.controls.minDistance = 180;
-      this.controls.maxDistance = 1850;
+      this.controls.minDistance = 280;
+      this.controls.maxDistance = 3200;
       this.controls.minPolarAngle = 0.05;
       this.controls.maxPolarAngle = Math.PI * 0.35;
     } else if (view === 'tactical') {
       this.controls.enabled = true;
       this.controls.enablePan = false;
       this.controls.enableZoom = true;
-      this.controls.target.set(0, 25, 0);
-      this.controls.minDistance = 180;
-      this.controls.maxDistance = 1450;
+      this.controls.target.set(0, 35, 0);
+      this.controls.minDistance = 280;
+      this.controls.maxDistance = 2600;
       this.controls.minPolarAngle = 0.15;
       this.controls.maxPolarAngle = Math.PI * 0.46;
     } else {
@@ -231,6 +232,13 @@ export class CameraSystem {
     return Math.atan2(cam.position.x - target.x, cam.position.z - target.z);
   }
 
+  setVictoryMode(active: boolean) {
+    this.victoryMode = active;
+    if (active) {
+      this.switchView('observation');
+    }
+  }
+
   setActiveMissile(missile: THREE.Object3D | null) {
     this.activeMissile = missile;
   }
@@ -246,7 +254,16 @@ export class CameraSystem {
     cam.position.sub(this.lastShakeOffset);
     this.lastShakeOffset.set(0, 0, 0);
 
-    if (this.currentView === 'missile') {
+    if (this.victoryMode) {
+      const orbitAngle = elapsed * 0.22;
+      const desired = new THREE.Vector3(
+        Math.sin(orbitAngle) * 520,
+        240 + Math.sin(elapsed * 0.4) * 35,
+        Math.cos(orbitAngle) * 520
+      );
+      cam.position.lerp(desired, Math.min(1, dt * 2.5));
+      cam.lookAt(0, 75, 0);
+    } else if (this.currentView === 'missile') {
       const missileCam = this.cameras.get('missile')!;
       if (this.activeMissile) {
         const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(
